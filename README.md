@@ -1,16 +1,15 @@
 # Cypress JIRA API Testing
 
-Automated REST API testing framework built with **Cypress** to validate **JIRA API** endpoints (such as issue creation, retrieval, updates, and deletion), integrated with **GitHub Actions** for continuous integration.
+Automated REST API test suite built with **Cypress (`v16.2.1`)** and **Axios (`v1.21.0`)** to validate **JIRA Cloud REST API v3** operations. Uses a custom server-side `cy.task('jiraRequest')` proxy architecture to bypass browser XSRF checks, paired with a modular `JiraClient` service wrapper and **GitHub Actions** CI/CD integration.
 
 ---
 
 ## 📋 Prerequisites
 
-Before running this project, ensure you have the following installed and configured:
-* [Node.js](https://nodejs.org) (v16 or higher recommended)
+* [Node.js](https://nodejs.org) (v18 or higher recommended)
 * npm (comes bundled with Node.js)
-* An active Atlassian / JIRA Cloud account
-* A valid **JIRA API Token** (generated from your Atlassian Account Security settings)
+* An active **Atlassian / JIRA Cloud** workspace
+* A valid **JIRA API Token** (generated via Atlassian Account Security settings)
 
 ---
 
@@ -19,14 +18,18 @@ Before running this project, ensure you have the following installed and configu
 ```text
 Cypress_JIRA_API_Testing/
 ├── .github/
-│   └── workflows/          # GitHub Actions CI/CD workflow configurations
+│   └── workflows/              # GitHub Actions CI/CD workflow configurations
 ├── cypress/
-│   ├── e2e/                # JIRA API test specs (GET, POST, PUT, DELETE)
-│   ├── fixtures/           # Test payloads and static mock data
-│   └── support/            # Custom Cypress commands and global configurations
-├── cypress.config.js       # Main Cypress configuration file
-├── cypress.env.json        # Environment variables (credentials, tokens, base URLs)
-└── package.json            # Project dependencies and test scripts
+│   ├── e2e/                    # Isolated JIRA API CRUD & lifecycle test specs
+│   ├── fixtures/               # Static test data and mock payloads
+│   └── support/
+│       ├── utils/
+│       │   └── jiraClient.js   # Modular JIRA REST API v3 client wrapper
+│       ├── commands.js         # Custom Cypress commands
+│       └── e2e.js              # Global Cypress support configuration
+├── cypress.config.js           # Cypress configuration & Node `jiraRequest` task setup
+├── cypress.env.json            # Local environment variables (credentials & project key)
+└── package.json                # Project dependencies (cypress ^16.2.1, axios ^1.21.0)
 ```
 
 ---
@@ -45,22 +48,24 @@ Cypress_JIRA_API_Testing/
    ```
 
 3. **Configure Environment Variables:**
-   Update `cypress.env.json` in the root directory with your JIRA instance details:
+   Create or update `cypress.env.json` in the project root with your JIRA Cloud credentials (note that `JIRA_BASE_URL` takes only your subdomain, e.g., `yourcompany` for `https://atlassian.net`):
    ```json
    {
-     "jiraBaseUrl": "https://atlassian.net",
-     "jiraEmail": "your-email@example.com",
-     "jiraApiToken": "your-jira-api-token",
-     "projectKey": "PROJ"
+     "JIRA_BASE_URL": "your-subdomain",
+     "JIRA_USER_EMAIL": "your-email@example.com",
+     "JIRA_API_TOKEN": "your-jira-api-token",
+     "JIRA_PROJECT_KEY": "PROJ"
    }
    ```
-   > ⚠️ **Security Note:** Avoid committing real API tokens or sensitive credentials to a public repository. Use GitHub Secrets for CI runs and add `cypress.env.json` to `.gitignore` if it contains live credentials.
+   > ⚠️ **Security Note:** Never commit real API tokens to version control. Ensure `cypress.env.json` is listed in `.gitignore` and configure these four keys as **GitHub Secrets** for CI runs.
 
 ---
 
 ## ▶️ Running the Tests
 
-* **Run all API tests in headless mode (CLI):**
+Since `package.json` uses the default `test` placeholder script, run Cypress directly via `npx`:
+
+* **Run all API tests in headless mode:**
   ```bash
   npx cypress run
   ```
@@ -70,25 +75,33 @@ Cypress_JIRA_API_Testing/
   npx cypress open
   ```
 
-*(If you have custom scripts defined in `package.json`, you can also run `npm test`.)*
+---
+
+## 🏗️ Architecture & Key Features
+
+* **Server-Side Task Execution (`cy.task('jiraRequest')`):** Routes Axios HTTP requests through Cypress's Node backend (`cypress.config.js`) rather than the browser network layer, eliminating browser XSRF token restrictions on JIRA POST/PUT/DELETE calls.
+* **Modular `JiraClient` (`cypress/support/utils/jiraClient.js`):** Encapsulates Base64 Basic Auth initialization (`cy.env()`), custom Cypress command logging (`Cypress.log`), and reusable API methods:
+  * `createIssue(projectKey, summary, issueType)`
+  * `getIssue(issueKey)`
+  * `updateIssue(issueKey, fields)`
+  * `getTransitions(issueKey)` & `transitionIssue(issueKey, transitionId)`
+  * `deleteIssue(issueKey)`
 
 ---
 
 ## 🧪 Test Coverage
 
-This suite automates end-to-end API validation for JIRA resources using `cy.request()`, covering:
-* **Authentication & Authorization:** Validating Basic Auth headers using email and API token.
-* **Issue Lifecycle (CRUD):**
-  * `POST /rest/api/3/issue` — Create new JIRA issues/bugs.
-  * `GET /rest/api/3/issue/{issueIdOrKey}` — Fetch and verify issue details and status codes.
-  * `PUT /rest/api/3/issue/{issueIdOrKey}` — Update issue summary, description, or priority.
-  * `DELETE /rest/api/3/issue/{issueIdOrKey}` — Clean up test issues after execution.
-* **Schema & Response Validation:** Asserting HTTP status codes (`200`, `201`, `204`, `400`, `401`), response payloads, and headers.
+The test suite validates end-to-end isolated JIRA issue operations against `/rest/api/3/issue`:
+
+| Test Case | Method & Endpoint | Validation & Assertions |
+| :--- | :--- | :--- |
+| **TC - 01** | `POST /rest/api/3/issue` | Creates a `Task` with a dynamic timestamped summary; verifies `201 Created`, `id`, `self` URL, and project key prefix. |
+| **TC - 02** | `GET /rest/api/3/issue/{key}` | Fetches the newly created ticket; asserts `200 OK`, matching project key, summary, and initial `To Do` status. |
+| **TC - 03** | `PUT /rest/api/3/issue/{key}` | Updates the issue summary; asserts `204 No Content` and performs a follow-up `GET` to confirm persistence. |
+| **TC - 04** | `DELETE /rest/api/3/issue/{key}` | Deletes the test ticket; asserts `204 No Content` and verifies a subsequent `GET` returns `404 Not Found`. |
 
 ---
 
 ## ⚙️ CI/CD Integration
 
-This repository includes a **GitHub Actions** workflow under `.github/workflows/` to automatically trigger API test suites on push or pull request events. 
-
-To run in CI, ensure your JIRA credentials are stored in **Settings → Secrets and variables → Actions** in your GitHub repository.
+This repository includes a **GitHub Actions** workflow under `.github/workflows/` to automatically run the Cypress API suite on push and pull request events.
